@@ -1,5 +1,6 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const helpers = require('./helpers');
 const {
   setupTestDb,
   startTestServer,
@@ -7,7 +8,7 @@ const {
   createTestUser,
   login,
   api,
-} = require('./helpers');
+} = helpers;
 
 function db() { return require('./helpers').db; }
 
@@ -198,6 +199,68 @@ describe('HEY core — HTTP API', () => {
     assert.equal(r.status, 200);
     assert.equal(r.data.readers.length, 1);
     assert.equal(r.data.readers[0].id, reader.id);
+  });
+
+  it('deleted account JWT is rejected on REST and WebSocket', async () => {
+    const u = createTestUser();
+    const { token } = await login(u.phone);
+    assert.equal((await api(token, 'GET', '/me')).status, 200);
+
+    db().deleteUserAccount(u.id);
+
+    const after = await api(token, 'GET', '/me');
+    assert.equal(after.status, 401);
+    assert.equal(after.data.code, 'DELETED');
+
+    const { wsAuth } = require('../src/auth');
+    assert.equal(wsAuth({ url: `/?token=${encodeURIComponent(token)}` }), null);
+  });
+
+  it('GET /session does not return the JWT to a foreign origin', async () => {
+    const u = createTestUser();
+    const res = await fetch(`${helpers.baseUrl}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: u.phone, password: 'password123' }),
+    });
+    const data = await res.json();
+    const cookie = String(res.headers.get('set-cookie') || '').split(';')[0];
+    assert.match(cookie, /^hey_session=/);
+
+    const cross = await fetch(`${helpers.baseUrl}/session`, {
+      headers: {
+        Cookie: cookie,
+        Origin: 'https://evil.example',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+    });
+    const crossBody = await cross.json();
+    assert.equal(cross.status, 401);
+    assert.equal(crossBody.token, undefined);
+
+    const same = await fetch(`${helpers.baseUrl}/session`, {
+      headers: {
+        Cookie: cookie,
+        Origin: 'https://hey-messenger.ru',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    });
+    const sameBody = await same.json();
+    assert.equal(same.status, 200);
+    assert.equal(sameBody.token, data.token);
+  });
+
+  it('CORS allowlist blocks a foreign origin on the API', () => {
+    const { corsOrigin } = require('../src/corsPolicy');
+    const decide = (req, origin) => {
+      let allowed;
+      corsOrigin(req, origin, (_err, ok) => { allowed = ok; });
+      return allowed;
+    };
+    assert.equal(decide({ path: '/api/me', method: 'GET' }, 'https://evil.example'), false);
+    assert.equal(decide({ path: '/api/me', method: 'GET' }, 'https://hey-messenger.ru'), true);
+    assert.equal(decide({ path: '/api/widget/unread', method: 'GET' }, 'https://school.example'), true);
+    assert.equal(decide({ path: '/api/widget/unread', method: 'POST' }, 'https://school.example'), false);
   });
 
   it('admin users API includes email', async () => {

@@ -33,6 +33,7 @@ import { AudioPlayer } from './AudioPlayer';
 import { chatImgDrafts, chatFileDrafts, chatVideoDrafts } from './chatDrafts';
 import { ScheduleModal, ScheduledList } from './Schedule';
 import { renderText, renderPreviewWithEmoji } from './chatRender';
+import { highlightSegments } from '../../lib/highlightText';
 import { fileTypeIcon, AttachmentPreview } from '../../lib/fileTypeIcon';
 
 const HEY_EMOJI = HEY_EMOJI_LIST;
@@ -2017,11 +2018,11 @@ export function ChatScreen() {
                   <div style={{color:'rgba(249,240,240,.5)',fontSize:11,marginBottom:4}}>
                     {m.sender_name} · {fmtTime(m.created_at)}
                   </div>
-                  <div style={{color:'#F9F0F0',fontSize:14}}
-                    dangerouslySetInnerHTML={{__html: m.text?.replace(
-                      new RegExp(searchQuery.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi'),
-                      s=>`<mark style="background:rgba(200,160,80,.5);border-radius:3px">${s}</mark>`
-                    )}}/>
+                  <div style={{color:'#F9F0F0',fontSize:14,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>
+                    {highlightSegments(m.text, searchQuery).map((part, i) => part.match
+                      ? <mark key={i} style={{background:'rgba(200,160,80,.5)',borderRadius:3,color:'inherit'}}>{part.text}</mark>
+                      : <span key={i}>{part.text}</span>)}
+                  </div>
                 </div>
               ))
           }

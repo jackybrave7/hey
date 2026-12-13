@@ -1,0 +1,106 @@
+name: Rollback
+
+# Roll back production code to a previous commit. DB snapshots are not changed.
+# Leave "commit" empty to use server/data/.last_good_commit from the last deploy.
+#
+# Required repository secret: DEPLOY_SSH_KEY
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit SHA (empty = .last_good_commit on server)
+        required: false
+        type: string
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  DEPLOY_HOST: 45.153.71.162
+  DEPLOY_USER: root
+  APP_DIR: /opt/hey
+  DEPLOY_BRANCH: feat/messaging-extras
+  HEALTH_URL: http://127.0.0.1:3002/api/health
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DEPLOY_SSH_KEY}" ]; then
+            echo "Missing secret DEPLOY_SSH_KEY"
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts
+
+      - name: Resolve rollback commit
+        id: target
+        env:
+          INPUT_COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_COMMIT}" ]; then
+            SHA="${INPUT_COMMIT}"
+          else
+            SHA=$(ssh -i ~/.ssh/deploy_key -o BatchMode=yes "${DEPLOY_USER}@${DEPLOY_HOST}" \
+              "test -f ${APP_DIR}/server/data/.last_good_commit && cat ${APP_DIR}/server/data/.last_good_commit || (test -f ${APP_DIR}/.last_good_commit && cat ${APP_DIR}/.last_good_commit) || echo __MISSING__")
+            if [ "${SHA}" = "__MISSING__" ] || [ -z "${SHA}" ]; then
+              echo "Rollback file not found on server. Run Deploy first or pass commit SHA."
+              exit 1
+            fi
+          fi
+          echo "sha=${SHA}" >> "${GITHUB_OUTPUT}"
+          echo "Rolling back to: ${SHA}"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Build frontend for rollback commit
+        run: |
+          npm ci
+          npm run build
+
+      - name: Reset server code
+        run: |
+          set -euo pipefail
+          SHA="${{ steps.target.outputs.sha }}"
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "docker start hey 2>/dev/null; \
+             cd ${APP_DIR}; \
+             git fetch -q origin; \
+             git checkout -f ${DEPLOY_BRANCH} 2>/dev/null || git checkout -B ${DEPLOY_BRANCH}; \
+             git reset --hard ${SHA}"
+
+      - name: Upload frontend dist
+        run: |
+          set -euo pipefail
+          rsync -avz --delete \
+            -e "ssh -i ~/.ssh/deploy_key -o BatchMode=yes" \
+            web/dist/ "${DEPLOY_USER}@${DEPLOY_HOST}:${APP_DIR}/web/dist/"
+
+      - name: Restart app
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "docker restart hey && sleep 3 && curl -sf ${HEALTH_URL}"
+
+      - name: Rollback summary
+        run: |
+          echo "Rolled back to: ${{ steps.target.outputs.sha }}"
+          echo "https://hey-messenger.ru"

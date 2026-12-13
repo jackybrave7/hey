@@ -26,6 +26,12 @@ function requireAuth(req, res, next) {
       const user = _db.findUserById(decoded.id);
       if (!user) return res.status(401).json({ error: 'User not found' });
 
+      // Удалённый аккаунт: строка остаётся, пароль уже не подходит,
+      // но старый JWT не должен жить до expiresIn.
+      if (user.is_deleted) {
+        return res.status(401).json({ error: 'Аккаунт удалён', code: 'DELETED' });
+      }
+
       // Admin block check
       if (user.is_blocked) {
         return res.status(403).json({ error: 'Аккаунт заблокирован', code: 'BLOCKED' });
@@ -63,7 +69,7 @@ function wsAuth(req) {
 
     if (_db) {
       const user = _db.findUserById(decoded.id);
-      if (!user || user.is_blocked) return null;
+      if (!user || user.is_blocked || user.is_deleted) return null;
       if (user.blocked_at && decoded.iat && decoded.iat < Math.floor(user.blocked_at / 1000)) return null;
     }
 
@@ -77,7 +83,15 @@ function wsAuth(req) {
 function optionalAuth(req, res, next) {
   try {
     const header = req.headers.authorization;
-    if (header?.startsWith('Bearer ')) req.user = verifyToken(header.slice(7));
+    if (header?.startsWith('Bearer ')) {
+      const decoded = verifyToken(header.slice(7));
+      if (_db) {
+        const user = _db.findUserById(decoded.id);
+        if (user && !user.is_blocked && !user.is_deleted) req.user = decoded;
+      } else {
+        req.user = decoded;
+      }
+    }
   } catch {}
   next();
 }

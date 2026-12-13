@@ -115,14 +115,19 @@ export function AuthProvider({ children }) {
 
   // Force logout when server confirms account deletion
   useEffect(() => {
-    const unsub = socket.on('account:deleted', () => {
+    const drop = () => {
       localStorage.removeItem('hey_token');
       clearUserCache();
       socket.disconnect();
       setUser(null);
       window.location.href = '/login';
-    });
-    return unsub;
+    };
+    const unsub = socket.on('account:deleted', drop);
+    window.addEventListener('hey:account-deleted', drop);
+    return () => {
+      unsub();
+      window.removeEventListener('hey:account-deleted', drop);
+    };
   }, []);
 
   // Бизнес-доступ: реагируем на одобрение/отклонение в реальном времени.

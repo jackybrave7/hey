@@ -1,5 +1,8 @@
 ﻿# HEY deploy script (PowerShell). Called from deploy.bat or run directly:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1
+#
+# Preferred: push to feat/messaging-extras — GitHub Actions deploys automatically
+# (.github/workflows/deploy.yml). This script is for local/emergency deploy.
 
 $ErrorActionPreference = 'Stop'
 if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {

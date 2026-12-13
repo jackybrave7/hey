@@ -17,6 +17,6 @@ function run(label, args, cwd = root) {
 }
 
 run('Server tests', ['--test', 'server/test/core.test.js'], root);
-run('Web unit tests', ['--test', 'web/test/messagePreview.test.mjs'], root);
+run('Web unit tests', ['--test', 'web/test/messagePreview.test.mjs', 'web/test/highlightText.test.mjs'], root);
 
 console.log('\n=== All tests passed ===\n');

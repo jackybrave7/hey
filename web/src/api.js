@@ -87,6 +87,10 @@ async function req(method, path, body, attempt = 0) {
       localStorage.removeItem('hey_token');
       window.dispatchEvent(new CustomEvent('hey:blocked'));
     }
+    if (err.code === 'DELETED') {
+      localStorage.removeItem('hey_token');
+      window.dispatchEvent(new CustomEvent('hey:account-deleted'));
+    }
     if (err.code === 'MUST_CHANGE_PASSWORD') {
       window.dispatchEvent(new CustomEvent('hey:must-change-password'));
     }

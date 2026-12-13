@@ -15,11 +15,13 @@
 
 Прод: `hey-messenger.ru`, сервер `root@45.153.71.162` (Москва), app в Docker `hey`, рабочая директория `/opt/hey`, порт `3002`.
 
-```bash
-ssh root@45.153.71.162 "cd /opt/hey && git pull && docker exec hey sh -c 'cd /app && npm run build' && docker restart hey"
-```
+**Основной путь:** push в `feat/messaging-extras` → GitHub Actions (`.github/workflows/deploy.yml`):
+тесты → локальная сборка web → rsync `web/dist` → `git pull` на сервере → backup → restart.
 
-Деплой с Windows: `deploy.bat` (сборка + push + git pull + Docker restart).
+Секрет репозитория: `DEPLOY_SSH_KEY` (приватный ключ `root@45.153.71.162`).
+
+Ручной деплой / откат: Actions → Deploy / Rollback → Run workflow.
+Локальный fallback: `deploy.bat` / `rollback.bat`.
 
 Ветка для разработки: `feat/messaging-extras` (она же deploy-ветка).
 

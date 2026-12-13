@@ -13,6 +13,7 @@ const storage = require('./storage');
 const awo = require('./awo');
 const push = require('./push');
 const { showVpnNoteFromRequest } = require('./geoHint');
+const { sessionMayReturnToken } = require('./corsPolicy');
 const {
   getWaitlistInviteTemplate,
   saveWaitlistInviteTemplate,
@@ -631,8 +632,13 @@ module.exports = function makeRouter(db, broadcast) {
   });
 
   // Восстановление сессии из HttpOnly-cookie (если localStorage сбросился — TWA/Android).
+  // Токен отдаём только своему origin. Cross-site запрос (виджет, чужая страница)
+  // cookie может прислать, но JWT в теле не получает.
   r.get('/session', (req, res) => {
     res.set('Cache-Control', 'no-store');
+    if (!sessionMayReturnToken(req)) {
+      return res.status(401).json({ error: 'No session' });
+    }
     const token = getSessionTokenFromCookie(req);
     if (!token) return res.status(401).json({ error: 'No session' });
     let decoded;
@@ -640,6 +646,9 @@ module.exports = function makeRouter(db, broadcast) {
     catch { return res.status(401).json({ error: 'Invalid session' }); }
     const user = db.findUserById(decoded.id);
     if (!user) return res.status(401).json({ error: 'User not found' });
+    if (user.is_deleted) {
+      return res.status(401).json({ error: 'Аккаунт удалён', code: 'DELETED' });
+    }
     if (user.is_blocked) {
       return res.status(403).json({
         error: 'Аккаунт заблокирован администрацией',
@@ -664,15 +673,16 @@ module.exports = function makeRouter(db, broadcast) {
   //   1) у браузера есть валидная cookie-сессия HEY
   //   2) email сессии совпадает с переданным query-параметром (email из АВО)
   // Без совпадения — { authenticated: false }, никаких персональных данных.
-  // CORS: app-wide cors уже эхо-возвращает origin с credentials — для виджета
-  // на чужом домене этого достаточно.
+  // CORS этого маршрута отдельный: чужой origin видит только счётчик,
+  // не JWT. Список доменов — WIDGET_CORS_ORIGINS; пустой список оставляет
+  // отражение origin, потому что кабинеты школ на своих доменах.
   r.get('/widget/unread', (req, res) => {
     // Безкэшевый ответ
     res.set('Cache-Control', 'no-store');
     const session = getSessionFromCookie(req);
     if (!session) return res.json({ authenticated: false });
     const user = db.findUserById(session.id);
-    if (!user || user.is_blocked) return res.json({ authenticated: false });
+    if (!user || user.is_blocked || user.is_deleted) return res.json({ authenticated: false });
     // Email из АВО → нормализуем
     const askedEmail = String(req.query.email || '').trim().toLowerCase();
     const userEmail  = (user.email || '').trim().toLowerCase();

@@ -5,6 +5,7 @@ const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const { corsOrigin } = require('./corsPolicy');
 const db = require('./db/init');
 const makeRouter = require('./routes');
 const setupWS = require('./ws');
@@ -12,9 +13,14 @@ const setupWS = require('./ws');
 const app = express();
 const PORT = process.env.PORT || 3001;
 
-// In dev, reflect any origin (LAN access from other devices via Vite proxy still routes
-// API/WS through the host's loopback, but the browser-side origin can be any LAN IP).
-app.use(cors({ origin: true, credentials: true }));
+// Свой origin — credentials. Чужой origin читает только GET /api/widget/unread.
+// Вне production дополнительно пускаем localhost и частные LAN-адреса.
+app.use((req, res, next) => {
+  cors({
+    origin(origin, cb) { corsOrigin(req, origin, cb); },
+    credentials: true,
+  })(req, res, next);
+});
 app.use(express.json({ limit: '30mb' }));
 // AWO webhook отправляет данные в формате application/x-www-form-urlencoded —
 // добавляем парсер, чтобы req.body содержал поля

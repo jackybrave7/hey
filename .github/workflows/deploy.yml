@@ -1,0 +1,100 @@
+name: Deploy
+
+# Push to deploy branch deploys automatically. Manual run: Actions → Deploy → Run workflow.
+#
+# Required repository secret:
+#   DEPLOY_SSH_KEY — private key for root@45.153.71.162 (ed25519)
+
+on:
+  push:
+    branches:
+      - feat/messaging-extras
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: Skip tests (emergency deploy only)
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  DEPLOY_HOST: 45.153.71.162
+  DEPLOY_USER: root
+  APP_DIR: /opt/hey
+  HEALTH_URL: http://127.0.0.1:3002/api/health
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        if: github.event_name != 'workflow_dispatch' || inputs.skip_tests != true
+        run: npm test
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Setup SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DEPLOY_SSH_KEY}" ]; then
+            echo "Missing secret DEPLOY_SSH_KEY"
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts
+
+      - name: Save rollback commit on server
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd ${APP_DIR} && git rev-parse HEAD > server/data/.last_good_commit && cat server/data/.last_good_commit"
+
+      - name: Update server code (git pull)
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd ${APP_DIR} && rm -f .last_good_commit && git checkout -- package-lock.json 2>/dev/null; git pull"
+
+      - name: Upload frontend dist
+        run: |
+          set -euo pipefail
+          rsync -avz --delete \
+            -e "ssh -i ~/.ssh/deploy_key -o BatchMode=yes" \
+            web/dist/ "${DEPLOY_USER}@${DEPLOY_HOST}:${APP_DIR}/web/dist/"
+
+      - name: Backup DB, install deps, restart
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "docker start hey 2>/dev/null; \
+             cd ${APP_DIR}; \
+             docker exec hey node server/scripts/predeploy-backup.js; \
+             docker exec hey sh -c 'cd /app && (test -f .pkglock.md5 && md5sum -c .pkglock.md5 >/dev/null 2>&1) || (npm install --omit=dev --silent && md5sum package-lock.json > .pkglock.md5)'; \
+             docker restart hey; \
+             sleep 3; \
+             curl -sf ${HEALTH_URL}"
+
+      - name: Deploy summary
+        run: |
+          echo "Deployed commit: $(git rev-parse --short HEAD)"
+          echo "https://hey-messenger.ru"
