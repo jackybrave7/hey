@@ -4,7 +4,7 @@
 // показывали одинаковую формулировку.
 
 export const HEY_EMOJI = [
-  'cool', 'ok', 'handshake', 'heart', 'fire',
+  'cool', 'ok', 'handshake', 'wave', 'folded', 'point', 'heart', 'fire',
   'smiling', 'sad',
   'LOL', 'laughing',
   'happy', 'winking',
@@ -80,6 +80,9 @@ export const HEY_EMOJI_LABEL = {
   'cool':            'Круто',
   'thumbs up':       'Во!',
   'handshake':       'Рукопожатие',
+  'wave':            'Привет',
+  'folded':          'Прошу',
+  'point':           'Туда',
   'fire':            'Огонь',
   'ok hand':         'Ок',
   'love':            'Люблю',
@@ -97,7 +100,7 @@ export function emojiLabel(name) {
 
 // Версия SVG-набора. Дописывается к URL'ам как ?v=N — клиенты
 // насильно перетянут эмодзи когда мы редактируем SVG в /public/emoji.
-export const HEY_EMOJI_VERSION = '12';
+export const HEY_EMOJI_VERSION = '15';
 
 export function emojiUrl(name) {
   const file = emojiFileName(name);
